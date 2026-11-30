@@ -1,10 +1,72 @@
 # Digital Twin Data Panel
 
 [![CI](https://github.com/xinxiang-chen/digital-twin-data-panel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinxiang-chen/digital-twin-data-panel/actions/workflows/ci.yml)
+[![Deploy](https://github.com/xinxiang-chen/digital-twin-data-panel/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/xinxiang-chen/digital-twin-data-panel/actions/workflows/deploy.yml)
+[![API status](https://img.shields.io/uptimerobot/status/m804864094-a770c06380d31b5e0b7a5db5?label=api)](https://api.twin.seanchen.me/healthz)
+[![API uptime (30 days)](https://img.shields.io/uptimerobot/ratio/30/m804864094-a770c06380d31b5e0b7a5db5?label=uptime%2030d)](https://api.twin.seanchen.me/healthz)
+
+**Live demo: [twin.seanchen.me](https://twin.seanchen.me)** · API docs:
+[api.twin.seanchen.me/docs](https://api.twin.seanchen.me/docs)
 
 A full-stack dashboard for building IoT sensor data: a Next.js frontend backed by a
 FastAPI simulator that serves an API compatible with the original building IoT API,
 with readings stored in PostgreSQL + TimescaleDB.
+
+The simulator models one building with 17 devices and 66 sensors: air handling units,
+VAV boxes, a rooftop PV array and the main electricity meter. It seeds 90 days of history
+at 10-minute resolution and then keeps adding new readings in real time. The values are
+deterministic and seeded, and they follow occupancy schedules and the weather, with
+occasional faults.
+
+## Features
+
+- **Dashboard**: choose a device, sensor and time range, then view the readings as a chart or a table.
+- **Roll-ups**: aggregate long ranges into `1h` / `6h` / `1d` buckets (TimescaleDB `time_bucket`).
+- **Latest data**: see the most recent value of every sensor across all devices.
+- **Chat agent**: a chat UI backed by an n8n workflow. It runs locally only and is not enabled on the live demo.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    user([Browser])
+    uptime["UptimeRobot"]
+
+    subgraph vercel["Vercel"]
+        next["Next.js app<br/>/api/* route handlers (BFF)"]
+    end
+
+    subgraph vm["AWS EC2 · Docker Compose"]
+        caddy["Caddy<br/>automatic HTTPS"]
+        api["FastAPI<br/>IoT-compatible API"]
+        worker["Simulator worker<br/>every 60 s"]
+        db[("PostgreSQL 16<br/>+ TimescaleDB")]
+        caddy --> api --> db
+        worker --> db
+    end
+
+    subgraph gh["GitHub Actions"]
+        ci["CI<br/>lint · test · build"]
+        cd["Deploy workflow"]
+        ghcr[("GHCR<br/>backend image")]
+        ci -- "passes on main" --> cd -- push --> ghcr
+    end
+
+    user -- HTTPS --> next
+    next -- "HTTPS + bearer token" --> caddy
+    uptime -. "GET /healthz" .-> caddy
+    cd -- "SSH: deploy.sh" --> caddy
+    ghcr -. "docker pull" .-> api
+```
+
+- The browser only talks to Next.js. Its route handlers call the backend server-side, so the
+  API token never reaches the client. If the backend is unreachable, they fall back to
+  mock data.
+- The backend runs the API and the simulator worker in the same process. Each tick takes a
+  Postgres advisory lock, so when several processes are running, only one of them writes
+  the new readings.
+- Readings are stored in a TimescaleDB hypertable. Roll-ups and latest values are computed
+  in SQL with `time_bucket` and `DISTINCT ON`.
 
 ## Repository layout
 
@@ -14,10 +76,6 @@ with readings stored in PostgreSQL + TimescaleDB.
 | [`backend/`](backend/) | FastAPI simulator: IoT-compatible API, SQLAlchemy models, Alembic migrations, seed script |
 | [`docker-compose.yml`](docker-compose.yml) | Local TimescaleDB (PostgreSQL 16) on host port 5433; optional backend container |
 | [`deploy/`](deploy/) | Production stack for one VM: TimescaleDB + backend + Caddy (automatic HTTPS) |
-
-```
-Browser ─► Next.js (frontend/) ── /api/* proxy ──► FastAPI (backend/) ──► Postgres + TimescaleDB
-```
 
 ## Quick start
 

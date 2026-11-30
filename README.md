@@ -28,8 +28,9 @@ occasional faults.
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     user([Browser])
+    uptime["UptimeRobot"]
 
     subgraph vercel["Vercel"]
         next["Next.js app<br/>/api/* route handlers (BFF)"]
@@ -38,26 +39,24 @@ flowchart LR
     subgraph vm["AWS EC2 · Docker Compose"]
         caddy["Caddy<br/>automatic HTTPS"]
         api["FastAPI<br/>IoT-compatible API"]
-        worker["Simulator worker<br/>(every 60 s)"]
+        worker["Simulator worker<br/>every 60 s"]
         db[("PostgreSQL 16<br/>+ TimescaleDB")]
-        caddy --> api
-        api --> db
+        caddy --> api --> db
         worker --> db
     end
 
-    subgraph gh["GitHub"]
+    subgraph gh["GitHub Actions"]
         ci["CI<br/>lint · test · build"]
         cd["Deploy workflow"]
         ghcr[("GHCR<br/>backend image")]
-        ci -- "passes on main" --> cd
-        cd -- push --> ghcr
+        ci -- "passes on main" --> cd -- push --> ghcr
     end
 
     user -- HTTPS --> next
     next -- "HTTPS + bearer token" --> caddy
+    uptime -. "GET /healthz" .-> caddy
     cd -- "SSH: deploy.sh" --> caddy
     ghcr -. "docker pull" .-> api
-    uptime["UptimeRobot"] -. "GET /healthz" .-> caddy
 ```
 
 - The browser only talks to Next.js. Its route handlers call the backend server-side, so the

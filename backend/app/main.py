@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.agent import router as agent_router
 from app.api.iot import router as iot_router
 from app.config import get_settings
 from app.db import SessionLocal, engine, get_session
@@ -44,6 +45,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Digital Twin Data Panel API", lifespan=lifespan)
 app.include_router(iot_router)
+app.include_router(agent_router)
 
 
 # Map service-layer errors to HTTP. The body is top-level {"errorCode": ...}

@@ -37,6 +37,14 @@ services:
       DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/sensor_sim
       PROJECT_ID: ${PROJECT_ID:-demo}
       API_TOKEN: ${API_TOKEN:?set API_TOKEN in deploy/.env}
+      # Chat agent: off (503) while OPENAI_API_KEY is empty. Other defaults match
+      # backend/app/config.py.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AGENT_MODEL: ${AGENT_MODEL:-gpt-6-luna}
+      AGENT_REASONING_EFFORT: ${AGENT_REASONING_EFFORT-low} # set empty to omit
+      AGENT_DAILY_LIMIT: ${AGENT_DAILY_LIMIT:-300}
+      AGENT_IP_HOURLY_LIMIT: ${AGENT_IP_HOURLY_LIMIT:-20}
+      AGENT_SESSION_MAX_TURNS: ${AGENT_SESSION_MAX_TURNS:-20}
     depends_on:
       db:
         condition: service_healthy

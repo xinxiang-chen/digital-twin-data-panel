@@ -13,7 +13,7 @@ export function shouldUseMock(): boolean {
   return !baseUrl || !projectId || !token;
 }
 
-function authHeaders(): HeadersInit {
+export function authHeaders(): Record<string, string> {
   const token = getRequiredEnv("API_TOKEN");
   if (!token) return {};
 
@@ -22,6 +22,13 @@ function authHeaders(): HeadersInit {
     Authorization: bearer,
     "x-api-token": token
   };
+}
+
+// Backend origin without the /api/{PROJECT_ID} prefix, e.g. for /agent/chat.
+export function backendUrl(path: string): string {
+  const baseUrl = getRequiredEnv("BASE_URL");
+  if (!baseUrl) throw new Error("Missing BASE_URL");
+  return `${baseUrl.replace(/\/$/, "")}${path}`;
 }
 
 function baseApiUrl(): string {

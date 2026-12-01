@@ -41,8 +41,13 @@ API_TOKEN=<your-api-token>
 # App
 NEXT_PUBLIC_APP_NAME=Demo Hall Dashboard
 
-# n8n chat agent (optional)
-N8N_CHAT_WEBHOOK_URL=http://localhost:5678/webhook/<your-chat-trigger-path>
+# Chat agent (optional): api | n8n | off
+#   api  the backend's POST /agent/chat (uses BASE_URL + API_TOKEN above)
+#   n8n  a local n8n Chat Trigger webhook (N8N_CHAT_WEBHOOK_URL)
+#   off  the Agent page shows "Coming soon"
+# Unset: n8n if N8N_CHAT_WEBHOOK_URL is set, otherwise off.
+CHAT_AGENT=api
+# N8N_CHAT_WEBHOOK_URL=http://localhost:5678/webhook/<your-chat-trigger-path>
 
 # Force mock mode (optional)
 # USE_MOCK=1
@@ -101,14 +106,18 @@ For reliability across big windows:
 
 - `GET /api/latest-data`
 
-### Chat Agent (n8n)
+### Chat Agent
 
-`/chat-agent` is a chat UI backed by a Next.js proxy:
+`/chat-agent` is a chat UI backed by a Next.js proxy, `POST /api/chat-agent`:
 
 - UI: `components/chat/chat-agent-page.tsx` (supports **Markdown** in agent replies)
-- Proxy: `POST /api/chat-agent` → forwards to `N8N_CHAT_WEBHOOK_URL`
+- `CHAT_AGENT=api`: forwards `{message, sessionId}` to the backend's `POST /agent/chat` with
+  `API_TOKEN` and the visitor's IP as `X-Client-IP` (the backend rate-limits per visitor).
+  The page shows which tools the agent called and charts the last sensor history it read.
+  Error messages from the backend (e.g. usage limits, HTTP 429) are shown as is.
+- `CHAT_AGENT=n8n`: forwards to `N8N_CHAT_WEBHOOK_URL` (the original local workflow).
 
-The proxy sends this payload to n8n:
+For n8n, the proxy sends this payload:
 
 ```json
 { "action": "sendMessage", "sessionId": "...", "chatInput": "..." }

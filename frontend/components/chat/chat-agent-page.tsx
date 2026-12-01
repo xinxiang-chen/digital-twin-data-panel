@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Dice5 } from "lucide-react";
-import { apiSendChatMessage } from "@/lib/client/chat-agent";
+import { Dice5, SquarePen } from "lucide-react";
+import { apiSendChatMessage, chatErrorMessage } from "@/lib/client/chat-agent";
 import { apiGetExampleQueries } from "@/lib/client/example-queries";
+import { apiGetSensorData, apiGetSensors } from "@/lib/client/iot-api";
+import type { AgentToolCall } from "@/types/agent";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,6 +29,12 @@ import {
 type Message = {
   role: "user" | "assistant";
   text: string;
+  toolCalls?: AgentToolCall[];
+};
+
+const WELCOME: Message = {
+  role: "assistant",
+  text: "Ask about the building's devices, sensors, trends, or latest data."
 };
 
 type HistoryPoint = {
@@ -180,21 +188,127 @@ function createSessionId() {
   return `session-${Date.now()}`;
 }
 
+// ---- Backend agent (CHAT_AGENT=api): tool calls -> chips and chart
+
+type HistoryRequest = { device: string; sensor: string; start: string; end: string };
+
+function asHistoryRequest(call: AgentToolCall): HistoryRequest | null {
+  if (call.name !== "get_sensor_history" || call.error || typeof call.arguments !== "object") return null;
+  const { device, sensor, start, end } = call.arguments as Record<string, unknown>;
+  if ([device, sensor, start, end].every((v) => typeof v === "string")) {
+    return { device, sensor, start, end } as HistoryRequest;
+  }
+  return null;
+}
+
+function lastHistoryRequest(calls: AgentToolCall[] | undefined): HistoryRequest | null {
+  for (const call of [...(calls ?? [])].reverse()) {
+    const req = asHistoryRequest(call);
+    if (req) return req;
+  }
+  return null;
+}
+
+// Plot what the agent looked at, through the same API as the dashboard.
+// Long ranges use roll-ups so the chart stays at a few hundred points.
+async function fetchHistoryForChart(req: HistoryRequest): Promise<{ points: HistoryPoint[]; meta: SensorMeta }> {
+  const spanDays = (Date.parse(req.end) - Date.parse(req.start)) / 86_400_000;
+  const rollup = spanDays > 3;
+  const interval = spanDays <= 31 ? "1h" : spanDays <= 120 ? "6h" : "24h";
+  const [data, sensors] = await Promise.all([
+    apiGetSensorData({
+      deviceId: req.device,
+      sensorId: req.sensor,
+      startDate: req.start,
+      endDate: req.end,
+      rollup,
+      interval
+    }),
+    apiGetSensors(req.device).catch(() => null)
+  ]);
+
+  const points: HistoryPoint[] =
+    data.mode === "raw"
+      ? data.points.map((p) => ({ value: toNumber(p.value), timestamp: p.timestamp }))
+      : data.points.map((p) => ({ value: toNumber(p.avg), timestamp: p.startTime }));
+  const description = sensors?.sensors.find((s) => s.name === req.sensor)?.attributes?.description?.text;
+  return {
+    points,
+    meta: {
+      deviceName: req.device,
+      sensorName: req.sensor,
+      sensorDescription: description,
+      unit: inferUnitFromDescription(description)
+    }
+  };
+}
+
+function toNumber(v: unknown): number | null {
+  if (v == null) return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function fmtIsoShort(iso: unknown): string {
+  const ms = typeof iso === "string" ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? fmtPacificTime(ms) : "?";
+}
+
+function describeToolCall(call: AgentToolCall): string {
+  const args = typeof call.arguments === "object" ? call.arguments : {};
+  switch (call.name) {
+    case "list_devices":
+      return "Listed devices";
+    case "get_latest_readings": {
+      const scope = typeof args.device === "string" ? args.device : "all devices";
+      return `Latest readings · ${scope}${args.only_problems ? " (problems only)" : ""}`;
+    }
+    case "get_sensor_history":
+      return `${String(args.sensor ?? "?")} · ${fmtIsoShort(args.start)} → ${fmtIsoShort(args.end)}`;
+    default:
+      return call.name;
+  }
+}
+
+function ToolCallChips({ calls }: { calls: AgentToolCall[] }) {
+  return (
+    <div className="mb-1 flex flex-wrap gap-1">
+      {calls.map((call, i) => (
+        <span
+          key={`${call.name}-${i}`}
+          title={call.error ?? JSON.stringify(call.arguments)}
+          className={cn(
+            "rounded border px-1.5 py-0.5 font-mono text-[11px]",
+            call.error
+              ? "border-amber-300 bg-amber-50 text-amber-800"
+              : "border-zinc-300 bg-white text-zinc-600"
+          )}
+        >
+          {call.error ? "⚠ " : "🔎 "}
+          {describeToolCall(call)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function ChatAgentPage() {
   const appName = process.env.NEXT_PUBLIC_APP_NAME ?? "Demo Hall Dashboard";
-  const [sessionId] = useState(() => createSessionId());
+  const [sessionId, setSessionId] = useState(() => createSessionId());
+  // The id is random, so the server's and the browser's differ: only show it
+  // once hydrated (false during SSR and hydration, true afterwards).
+  const hydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
   const [draft, setDraft] = useState("");
   const [history, setHistory] = useState<HistoryPoint[] | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyMeta, setHistoryMeta] = useState<SensorMeta | null>(null);
   const [historyHover, setHistoryHover] = useState<{ ts: number; value: number | null } | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: "assistant",
-      text: "Connected to chat agent. Ask about devices, sensors, trends, or latest data."
-    }
-  ]);
+  const [messages, setMessages] = useState<Message[]>([WELCOME]);
 
   const exampleQueriesQuery = useQuery({
     queryKey: ["example-queries"],
@@ -249,21 +363,37 @@ export function ChatAgentPage() {
       return await apiSendChatMessage({ message, sessionId });
     },
     onSuccess: (data) => {
+      if (data.toolCalls) {
+        // Backend agent: show what it queried, and chart the last history it read.
+        setMessages((prev) => [...prev, { role: "assistant", text: data.reply, toolCalls: data.toolCalls }]);
+        const req = lastHistoryRequest(data.toolCalls);
+        if (req) {
+          fetchHistoryForChart(req)
+            .then(({ points, meta }) => {
+              if (points.length === 0) return;
+              setHistory(points);
+              setHistoryMeta(meta);
+              setHistoryOpen(true);
+            })
+            .catch(() => {
+              // The chart is a bonus; the answer is already shown.
+            });
+        }
+        return;
+      }
+
+      // n8n agent: dig the history out of its intermediate steps.
       const cleaned = getFirstHistoryObservation(data.raw);
       const meta = getSensorMeta(data.raw);
       if (cleaned && cleaned.length > 0) {
         setHistory(cleaned);
         setHistoryMeta(meta);
         setHistoryOpen(true);
-        // Debug helper: surface tool output in browser console.
-        console.log("getHistoryData observation[0] cleaned:", cleaned);
       }
       setMessages((prev) => [...prev, { role: "assistant", text: data.reply }]);
     },
     onError: (error) => {
-      const message =
-        error instanceof Error ? error.message : "Failed to send message to chat agent";
-      setMessages((prev) => [...prev, { role: "assistant", text: `Error: ${message}` }]);
+      setMessages((prev) => [...prev, { role: "assistant", text: `⚠️ ${chatErrorMessage(error)}` }]);
     }
   });
 
@@ -275,12 +405,23 @@ export function ChatAgentPage() {
     return "Ready";
   }, [sendMutation.isError, sendMutation.isPending]);
 
-  const handleSend = async () => {
+  const handleSend = () => {
     const text = draft.trim();
     if (!text || sendMutation.isPending) return;
     setDraft("");
     setMessages((prev) => [...prev, { role: "user", text }]);
-    await sendMutation.mutateAsync(text);
+    // mutate, not mutateAsync: errors are handled in onError, not re-thrown.
+    sendMutation.mutate(text);
+  };
+
+  const startNewChat = () => {
+    setSessionId(createSessionId());
+    setMessages([WELCOME]);
+    setHistory(null);
+    setHistoryMeta(null);
+    setHistoryOpen(false);
+    setDraft("");
+    sendMutation.reset();
   };
 
   useEffect(() => {
@@ -308,15 +449,26 @@ export function ChatAgentPage() {
             </nav>
           </div>
           <div className="text-xs text-zinc-600">
-            Session: <span className="font-mono">{sessionId.slice(0, 8)}</span> · {statusText}
+            Session: <span className="font-mono">{hydrated ? sessionId.slice(0, 8) : "…"}</span> · {statusText}
           </div>
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-screen-2xl flex-1 min-h-0 flex-col px-2 py-2 sm:px-3 lg:px-4">
         <Card className="flex flex-1 min-h-0 flex-col">
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
             <CardTitle>Agent</CardTitle>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={startNewChat}
+              disabled={sendMutation.isPending || messages.length <= 1}
+              title="Start a new conversation"
+            >
+              <SquarePen className="mr-1.5 h-3.5 w-3.5" />
+              New chat
+            </Button>
           </CardHeader>
           <CardContent className="relative flex flex-1 min-h-0 gap-3 overflow-hidden">
             {/* Collapsible history chart panel */}
@@ -473,9 +625,12 @@ export function ChatAgentPage() {
                     className={
                       message.role === "user"
                         ? "ml-auto w-fit max-w-[85%] whitespace-pre-wrap wrap-break-word rounded-md bg-zinc-900 px-3 py-2 text-sm text-white"
-                        : "mr-auto w-fit max-w-[85%] whitespace-pre-wrap wrap-break-word rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-900"
+                        : "mr-auto w-fit max-w-[85%] wrap-break-word rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-900"
                     }
                   >
+                    {message.toolCalls && message.toolCalls.length > 0 ? (
+                      <ToolCallChips calls={message.toolCalls} />
+                    ) : null}
                     {message.role === "assistant" ? (
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
@@ -534,12 +689,12 @@ export function ChatAgentPage() {
                 <Input
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
-                  placeholder="Send a prompt to your local agent…"
+                  placeholder="Ask about the building's sensors…"
                   disabled={sendMutation.isPending}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
-                      void handleSend();
+                      handleSend();
                     }
                   }}
                 />
@@ -560,7 +715,7 @@ export function ChatAgentPage() {
                 >
                   <Dice5 className="h-4 w-4" />
                 </Button>
-                <Button onClick={() => void handleSend()} disabled={!canSend}>
+                <Button onClick={handleSend} disabled={!canSend}>
                   {sendMutation.isPending ? (
                     <span className="inline-flex items-center gap-2">
                       <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/60 border-t-white" />

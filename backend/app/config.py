@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     # Sessions kept in memory; the least recently used are dropped beyond this.
     agent_max_sessions: int = 1000
     agent_timeout_s: float = 45  # whole question, all rounds included
+    # Usage limits (app/agent/limits.py); 0 turns a limit off.
+    agent_daily_limit: int = 300  # questions per day, whole site (building time)
+    agent_ip_hourly_limit: int = 20  # questions per client per rolling hour
+    agent_session_max_turns: int = 20  # questions per conversation
 
     @property
     def agent_enabled(self) -> bool:

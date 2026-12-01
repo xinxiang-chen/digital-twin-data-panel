@@ -12,12 +12,13 @@ import uuid
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.limits import UsageLimiter, client_key
 from app.agent.llm import LLM, LLMError, OpenAIResponsesLLM
 from app.agent.loop import run_agent
 from app.agent.sessions import SessionStore
@@ -52,6 +53,11 @@ class ErrorOut(CamelModel):
     error: str
 
 
+class LimitOut(ErrorOut):
+    scope: str  # session | ip | daily
+    retry_after_s: int | None = None
+
+
 @lru_cache
 def get_llm() -> LLM | None:
     """The model client, or None when no OPENAI_API_KEY is configured."""
@@ -77,6 +83,16 @@ def get_session_store() -> SessionStore:
     )
 
 
+@lru_cache
+def get_limiter() -> UsageLimiter:
+    settings = get_settings()
+    return UsageLimiter(
+        daily_limit=settings.agent_daily_limit,
+        ip_hourly_limit=settings.agent_ip_hourly_limit,
+        session_max_turns=settings.agent_session_max_turns,
+    )
+
+
 router = APIRouter(
     prefix="/agent", tags=["agent"], dependencies=[Depends(verify_token)]
 )
@@ -91,6 +107,7 @@ def _error(status_code: int, message: str) -> JSONResponse:
     response_model=ChatResponse,
     responses={
         400: {"model": ErrorOut},
+        429: {"model": LimitOut},
         502: {"model": ErrorOut},
         503: {"model": ErrorOut},
         504: {"model": ErrorOut},
@@ -102,6 +119,13 @@ async def chat(
     settings: Annotated[Settings, Depends(get_settings)],
     llm: Annotated[LLM | None, Depends(get_llm)],
     store: Annotated[SessionStore, Depends(get_session_store)],
+    limiter: Annotated[UsageLimiter, Depends(get_limiter)],
+    request: Request,
+    # The visitor's address, forwarded by the frontend's server (which itself sees
+    # it in x-forwarded-for). Trustworthy only because this router requires
+    # API_TOKEN: only our own frontend can set it. Without it we'd see the
+    # frontend server's address and every visitor would share one limit.
+    x_client_ip: Annotated[str | None, Header()] = None,
 ) -> ChatResponse | JSONResponse:
     if llm is None:
         return _error(503, "The chat agent is not configured on this server.")
@@ -115,6 +139,26 @@ async def chat(
             f"max {settings.agent_max_input_chars}).",
         )
     session_id = (body.session_id or "").strip() or uuid.uuid4().hex
+
+    # Fall back to the direct peer (the frontend server, or a local caller).
+    peer = request.client.host if request.client else None
+    client = client_key(x_client_ip) or client_key(peer) or peer
+    exceeded = limiter.acquire(client, store.turns(session_id))
+    if exceeded is not None:
+        logger.info("agent limit hit: %s", exceeded.scope)
+        headers = (
+            {"Retry-After": str(exceeded.retry_after_s)}
+            if exceeded.retry_after_s
+            else None
+        )
+        content = LimitOut(
+            error=exceeded.message,
+            scope=exceeded.scope,
+            retry_after_s=exceeded.retry_after_s,
+        )
+        return JSONResponse(
+            status_code=429, content=content.model_dump(mode="json"), headers=headers
+        )
 
     # Defence in depth: the tools only read, and now the database enforces it too.
     # (First statement of the transaction, which is what SET TRANSACTION needs.)

@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.agent.limits import UsageLimiter
 from app.agent.llm import LLMError, LLMResponse
 from app.agent.sessions import SessionStore
 from app.config import Settings, get_settings
@@ -54,6 +55,11 @@ def make_client(monkeypatch):
         app = FastAPI()
         app.include_router(agent_api.router)
         store = SessionStore(max_sessions=10, max_turns=5)
+        limiter = UsageLimiter(
+            daily_limit=settings.agent_daily_limit,
+            ip_hourly_limit=settings.agent_ip_hourly_limit,
+            session_max_turns=settings.agent_session_max_turns,
+        )
 
         async def fake_session():
             yield db
@@ -63,6 +69,7 @@ def make_client(monkeypatch):
             get_session: fake_session,
             agent_api.get_llm: lambda: llm,
             agent_api.get_session_store: lambda: store,
+            agent_api.get_limiter: lambda: limiter,
         }
         return TestClient(app)
 
@@ -146,3 +153,77 @@ def test_agent_enabled_needs_a_non_blank_key():
     assert not Settings(**base, openai_api_key=None).agent_enabled
     assert not Settings(**base, openai_api_key="  ").agent_enabled
     assert Settings(**base, openai_api_key="sk-test").agent_enabled
+
+
+# ---------------------------------------------------------------- usage limits
+
+
+def ask(client, message="hi", ip=None, session_id=None):
+    headers = {**AUTH, **({"X-Client-IP": ip} if ip else {})}
+    return client.post(
+        "/agent/chat",
+        json={"message": message, "sessionId": session_id},
+        headers=headers,
+    )
+
+
+def test_ip_limit_uses_the_forwarded_client_ip(make_client):
+    client = make_client(ScriptedLLM(), agent_ip_hourly_limit=2)
+    assert ask(client, ip="203.0.113.7").status_code == 200
+    assert ask(client, ip="203.0.113.7").status_code == 200
+    blocked = ask(client, ip="203.0.113.7")
+    assert blocked.status_code == 429
+    body = blocked.json()
+    assert body["scope"] == "ip"
+    assert 3500 < body["retryAfterS"] <= 3600
+    assert blocked.headers["Retry-After"] == str(body["retryAfterS"])
+    # Another visitor is unaffected.
+    assert ask(client, ip="198.51.100.1").status_code == 200
+
+
+def test_ipv6_addresses_in_one_slash_64_share_a_limit(make_client):
+    client = make_client(ScriptedLLM(), agent_ip_hourly_limit=1)
+    assert ask(client, ip="2001:db8:1:2::1").status_code == 200
+    assert ask(client, ip="2001:db8:1:2::ffff").status_code == 429
+    assert ask(client, ip="2001:db8:1:3::1").status_code == 200
+
+
+def test_without_forwarded_ip_falls_back_to_the_peer(make_client):
+    client = make_client(ScriptedLLM(), agent_ip_hourly_limit=1)
+    assert ask(client).status_code == 200
+    assert ask(client, ip="not-an-ip").status_code == 429  # same peer, bad header
+
+
+def test_daily_limit_covers_everyone(make_client):
+    client = make_client(ScriptedLLM(), agent_daily_limit=2)
+    assert ask(client, ip="203.0.113.1").status_code == 200
+    assert ask(client, ip="203.0.113.2").status_code == 200
+    blocked = ask(client, ip="203.0.113.3")
+    assert blocked.status_code == 429
+    assert blocked.json()["scope"] == "daily"
+    assert "tomorrow" in blocked.json()["error"]
+
+
+def test_session_limit_asks_for_a_new_chat(make_client):
+    client = make_client(ScriptedLLM(), agent_session_max_turns=2)
+    sid = ask(client).json()["sessionId"]
+    assert ask(client, session_id=sid).status_code == 200
+    blocked = ask(client, session_id=sid)
+    assert blocked.status_code == 429
+    assert blocked.json()["scope"] == "session"
+    assert "Retry-After" not in blocked.headers
+    assert ask(client).status_code == 200  # a new session is fine
+
+
+def test_rejected_requests_never_reach_the_model(make_client):
+    llm = ScriptedLLM()
+    client = make_client(llm, agent_daily_limit=1)
+    ask(client)
+    ask(client)
+    assert len(llm.inputs) == 1
+
+
+def test_invalid_messages_do_not_use_the_allowance(make_client):
+    client = make_client(ScriptedLLM(), agent_daily_limit=1)
+    assert ask(client, message="   ").status_code == 400
+    assert ask(client).status_code == 200

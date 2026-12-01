@@ -247,3 +247,12 @@ def test_least_recently_used_session_is_dropped():
     assert len(store) == 2
     assert store.history("b") == []
     assert store.history("a") != []
+
+
+def test_turns_count_beyond_the_kept_history():
+    store = SessionStore(max_sessions=10, max_turns=2)
+    for i in range(5):
+        store.append("s", f"q{i}", f"a{i}")
+    assert store.turns("s") == 5
+    assert len(store.history("s")) == 4
+    assert store.turns("unknown") == 0

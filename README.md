@@ -23,7 +23,9 @@ occasional faults.
 - **Dashboard**: choose a device, sensor and time range, then view the readings as a chart or a table.
 - **Roll-ups**: aggregate long ranges into `1h` / `6h` / `1d` buckets (TimescaleDB `time_bucket`).
 - **Latest data**: see the most recent value of every sensor across all devices.
-- **Chat agent**: a chat UI backed by an n8n workflow. It runs locally only and is not enabled on the live demo.
+- **Chat agent**: ask questions in plain language ("Which sensors are offline?", "Did PV1 see
+  bad weather last week?"). An OpenAI model calls read-only tools over the same data, and the
+  page shows which tools it used and charts the history it read.
 
 ## Architecture
 
@@ -38,7 +40,7 @@ flowchart TB
 
     subgraph vm["AWS EC2 · Docker Compose"]
         caddy["Caddy<br/>automatic HTTPS"]
-        api["FastAPI<br/>IoT-compatible API"]
+        api["FastAPI<br/>IoT-compatible API<br/>+ /agent/chat"]
         worker["Simulator worker<br/>every 60 s"]
         db[("PostgreSQL 16<br/>+ TimescaleDB")]
         caddy --> api --> db
@@ -52,11 +54,14 @@ flowchart TB
         ci -- "passes on main" --> cd -- push --> ghcr
     end
 
+    openai["OpenAI API<br/>Responses · tool calling"]
+
     user -- HTTPS --> next
     next -- "HTTPS + bearer token" --> caddy
     uptime -. "GET /healthz" .-> caddy
     cd -- "SSH: deploy.sh" --> caddy
     ghcr -. "docker pull" .-> api
+    api -- "agent loop" --> openai
 ```
 
 - The browser only talks to Next.js. Its route handlers call the backend server-side, so the
@@ -67,6 +72,13 @@ flowchart TB
   the new readings.
 - Readings are stored in a TimescaleDB hypertable. Roll-ups and latest values are computed
   in SQL with `time_bucket` and `DISTINCT ON`.
+- The chat agent runs in the backend ([`backend/app/agent/`](backend/app/agent/)). The model
+  only chooses one of three read-only tools and their arguments; our code runs them through
+  the service layer inside a read-only transaction and returns compact results (at most about
+  200 rows plus summary stats). The OpenAI key stays on the server.
+- Costs are capped in layers: a monthly budget on the OpenAI project, a site-wide daily
+  question limit, per-question limits (message length, output tokens, at most 5 model calls),
+  and per-visitor and per-conversation limits.
 
 ## Repository layout
 
@@ -126,6 +138,10 @@ API_TOKEN=dev
 Open http://localhost:3000. The header shows `Source: api` when data comes from the
 backend (it falls back to `mock` if the backend is unreachable).
 
+**Chat agent (optional).** Add `OPENAI_API_KEY=...` to `backend/.env` and
+`CHAT_AGENT=api` to `frontend/.env.local`, restart both, and open
+http://localhost:3000/chat-agent.
+
 ## Deployment
 
 The backend and database run on one small VM with
@@ -142,6 +158,12 @@ docker compose -f docker-compose.prod.yml exec backend python -m scripts.seed --
 
 With `APP_ENV=production` (set by the prod compose file) the backend refuses to start
 with a weak `API_TOKEN`, and `seed --reset` against a non-local database requires `--yes`.
+
+To turn on the chat agent, set `OPENAI_API_KEY` in `deploy/.env` (use a key from a
+dedicated OpenAI project that has a monthly budget) and restart the backend. Then set
+`CHAT_AGENT=api` on Vercel and redeploy the frontend. Usage limits (`AGENT_DAILY_LIMIT`,
+`AGENT_IP_HOURLY_LIMIT`, `AGENT_SESSION_MAX_TURNS`) are listed in
+[`deploy/.env.example`](deploy/.env.example).
 
 ### Continuous deployment
 

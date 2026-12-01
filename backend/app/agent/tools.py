@@ -29,7 +29,8 @@ from app.schemas import IoTRawPoint, IoTRollupPoint, IoTSensor
 from app.services import iot as services
 from app.simulator.clock import BUILDING_TZ, SAMPLE_INTERVAL
 
-logger = logging.getLogger(__name__)
+# Child of uvicorn.error so it shows in the server log (same as the simulator worker).
+logger = logging.getLogger("uvicorn.error.agent")
 
 # get_sensor_history returns at most about this many points.
 MAX_POINTS = 200

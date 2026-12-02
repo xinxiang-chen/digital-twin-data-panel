@@ -21,7 +21,8 @@ The building:
 - 12 VAV boxes, 4 per floor (zones 01 south, 02 west, 03 east, 04 north):
   airflow, room temperature, damper position, room temperature setpoint.
 - A rooftop PV array (power, irradiance) and the main electricity meter (demand).
-- Readings every 10 minutes, about 90 days of history, building time zone
+- Readings every 10 minutes, at most one year of history (older data is deleted;
+  a range before the first reading just returns no rows), building time zone
   {BUILDING_TZ.key}. People arrive 07:00-09:00 and leave 17:00-19:00 on weekdays;
   HVAC runs in occupied mode 06:00-19:00 on weekdays (no holidays modelled).
 

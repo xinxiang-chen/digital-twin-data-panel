@@ -2,9 +2,13 @@
 
 Everything else in the agent works with the small types below, so switching
 providers means rewriting this file only, and tests can use a scripted fake.
+
+One model call is a stream: zero or more TextDelta while the model writes, then
+exactly one LLMResponse with everything it produced.
 """
 
 import hashlib
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -19,7 +23,16 @@ class FunctionCall:
 
 
 @dataclass(frozen=True)
+class TextDelta:
+    """A piece of the answer, as soon as the model writes it."""
+
+    text: str
+
+
+@dataclass(frozen=True)
 class LLMResponse:
+    """The finished model call; always the last item of a stream."""
+
     # Every output item (reasoning, function calls, message), to be appended to
     # the next request's input as-is: reasoning models need their own items back.
     output: list[Any]
@@ -34,7 +47,7 @@ class LLMError(Exception):
 
 
 class LLM(Protocol):
-    async def respond(
+    def stream(
         self,
         *,
         instructions: str,
@@ -42,7 +55,7 @@ class LLM(Protocol):
         tools: list[dict[str, Any]],
         allow_tools: bool,
         user_id: str | None = None,
-    ) -> LLMResponse: ...
+    ) -> AsyncIterator[TextDelta | LLMResponse]: ...
 
 
 class OpenAIResponsesLLM:
@@ -63,15 +76,15 @@ class OpenAIResponsesLLM:
         self._effort = reasoning_effort.strip()
         self._max_output_tokens = max_output_tokens
 
-    async def respond(
+    def _request(
         self,
         *,
         instructions: str,
         input: list[Any],
         tools: list[dict[str, Any]],
         allow_tools: bool,
-        user_id: str | None = None,
-    ) -> LLMResponse:
+        user_id: str | None,
+    ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self._model,
             "instructions": instructions,
@@ -89,12 +102,32 @@ class OpenAIResponsesLLM:
             kwargs["include"] = ["reasoning.encrypted_content"]
         if user_id:
             # Lets OpenAI attribute abuse to one visitor without any personal data.
-            kwargs["safety_identifier"] = hashlib.sha256(user_id.encode()).hexdigest()[
-                :32
-            ]
+            digest = hashlib.sha256(user_id.encode()).hexdigest()
+            kwargs["safety_identifier"] = digest[:32]
+        return kwargs
 
+    async def stream(
+        self,
+        *,
+        instructions: str,
+        input: list[Any],
+        tools: list[dict[str, Any]],
+        allow_tools: bool,
+        user_id: str | None = None,
+    ) -> AsyncIterator[TextDelta | LLMResponse]:
+        kwargs = self._request(
+            instructions=instructions,
+            input=input,
+            tools=tools,
+            allow_tools=allow_tools,
+            user_id=user_id,
+        )
         try:
-            response = await self._client.responses.create(**kwargs)
+            async with self._client.responses.stream(**kwargs) as events:
+                async for event in events:
+                    if event.type == "response.output_text.delta":
+                        yield TextDelta(event.delta)
+                response = await events.get_final_response()
         except openai.APIError as exc:
             raise LLMError(f"{type(exc).__name__}: {exc}") from exc
 
@@ -104,7 +137,7 @@ class OpenAIResponsesLLM:
             if item.type == "function_call"
         ]
         usage = response.usage
-        return LLMResponse(
+        yield LLMResponse(
             output=list(response.output),
             function_calls=calls,
             text=response.output_text,

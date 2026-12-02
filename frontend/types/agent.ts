@@ -3,4 +3,5 @@ export type AgentToolCall = {
   name: string;
   arguments: Record<string, unknown> | string;
   error?: string | null;
+  running?: boolean; // client-side only: started but not finished yet (streaming)
 };

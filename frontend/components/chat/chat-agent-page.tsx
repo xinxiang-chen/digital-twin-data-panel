@@ -5,8 +5,13 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { useMutation, useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Dice5, SquarePen } from "lucide-react";
-import { apiSendChatMessage, chatErrorMessage } from "@/lib/client/chat-agent";
+import { Dice5, Square, SquarePen } from "lucide-react";
+import {
+  apiSendChatMessage,
+  chatErrorMessage,
+  StreamUnavailableError,
+  streamChatMessage
+} from "@/lib/client/chat-agent";
 import { apiGetExampleQueries } from "@/lib/client/example-queries";
 import { apiGetSensorData, apiGetSensors } from "@/lib/client/iot-api";
 import type { AgentToolCall } from "@/types/agent";
@@ -27,9 +32,11 @@ import {
 } from "recharts";
 
 type Message = {
+  id?: string;
   role: "user" | "assistant";
   text: string;
   toolCalls?: AgentToolCall[];
+  streaming?: boolean; // the answer is still arriving
 };
 
 const WELCOME: Message = {
@@ -281,10 +288,12 @@ function ToolCallChips({ calls }: { calls: AgentToolCall[] }) {
             "rounded border px-1.5 py-0.5 font-mono text-[11px]",
             call.error
               ? "border-amber-300 bg-amber-50 text-amber-800"
-              : "border-zinc-300 bg-white text-zinc-600"
+              : call.running
+                ? "animate-pulse border-zinc-300 bg-white text-zinc-500"
+                : "border-zinc-300 bg-white text-zinc-600"
           )}
         >
-          {call.error ? "⚠ " : "🔎 "}
+          {call.running ? "⏳ " : call.error ? "⚠ " : "🔎 "}
           {describeToolCall(call)}
         </span>
       ))}
@@ -358,27 +367,73 @@ export function ChatAgentPage() {
     }));
   }, [historySeries, historyStats.avg]);
 
+  const abortRef = useRef<AbortController | null>(null);
+
+  const updateMessage = (id: string, update: (m: Message) => Message) =>
+    setMessages((prev) => prev.map((m) => (m.id === id ? update(m) : m)));
+
+  // Chart the last sensor history the backend agent read.
+  const showHistoryFor = (calls: AgentToolCall[]) => {
+    const req = lastHistoryRequest(calls);
+    if (!req) return;
+    fetchHistoryForChart(req)
+      .then(({ points, meta }) => {
+        if (points.length === 0) return;
+        setHistory(points);
+        setHistoryMeta(meta);
+        setHistoryOpen(true);
+      })
+      .catch(() => {
+        // The chart is a bonus; the answer is already shown.
+      });
+  };
+
   const sendMutation = useMutation({
-    mutationFn: async (message: string) => {
-      return await apiSendChatMessage({ message, sessionId });
-    },
-    onSuccess: (data) => {
-      if (data.toolCalls) {
-        // Backend agent: show what it queried, and chart the last history it read.
-        setMessages((prev) => [...prev, { role: "assistant", text: data.reply, toolCalls: data.toolCalls }]);
-        const req = lastHistoryRequest(data.toolCalls);
-        if (req) {
-          fetchHistoryForChart(req)
-            .then(({ points, meta }) => {
-              if (points.length === 0) return;
-              setHistory(points);
-              setHistoryMeta(meta);
-              setHistoryOpen(true);
-            })
-            .catch(() => {
-              // The chart is a bonus; the answer is already shown.
-            });
+    // Stream the answer into the assistant message `assistantId` as it arrives;
+    // agents that can't stream (n8n) answer in one piece instead.
+    mutationFn: async ({ message, assistantId }: { message: string; assistantId: string }) => {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const input = { message, sessionId };
+      try {
+        return await streamChatMessage(
+          input,
+          {
+            onToolStart: (call) =>
+              updateMessage(assistantId, (m) => ({
+                ...m,
+                toolCalls: [...(m.toolCalls ?? []), { ...call, running: true }]
+              })),
+            onToolEnd: ({ name, error }) =>
+              updateMessage(assistantId, (m) => {
+                const calls = [...(m.toolCalls ?? [])];
+                const i = calls.findIndex((c) => c.running && c.name === name);
+                if (i !== -1) calls[i] = { ...calls[i], running: false, error };
+                return { ...m, toolCalls: calls };
+              }),
+            onDelta: (text) => updateMessage(assistantId, (m) => ({ ...m, text: m.text + text }))
+          },
+          controller.signal
+        );
+      } catch (error) {
+        if (error instanceof StreamUnavailableError) {
+          return await apiSendChatMessage(input, controller.signal);
         }
+        throw error;
+      } finally {
+        abortRef.current = null;
+      }
+    },
+    onSuccess: (data, { assistantId }) => {
+      if (data.toolCalls) {
+        // Backend agent: the final text and tool list are authoritative.
+        updateMessage(assistantId, (m) => ({
+          ...m,
+          text: data.reply,
+          toolCalls: data.toolCalls,
+          streaming: false
+        }));
+        showHistoryFor(data.toolCalls);
         return;
       }
 
@@ -390,31 +445,48 @@ export function ChatAgentPage() {
         setHistoryMeta(meta);
         setHistoryOpen(true);
       }
-      setMessages((prev) => [...prev, { role: "assistant", text: data.reply }]);
+      updateMessage(assistantId, (m) => ({ ...m, text: data.reply, streaming: false }));
     },
-    onError: (error) => {
-      setMessages((prev) => [...prev, { role: "assistant", text: `⚠️ ${chatErrorMessage(error)}` }]);
+    onError: (error, { assistantId }) => {
+      const stopped = error instanceof Error && error.name === "AbortError";
+      updateMessage(assistantId, (m) => ({
+        ...m,
+        streaming: false,
+        toolCalls: m.toolCalls?.map((c) => ({ ...c, running: false })),
+        text: [m.text, stopped ? "_(stopped)_" : `⚠️ ${chatErrorMessage(error)}`].filter(Boolean).join("\n\n")
+      }));
     }
   });
 
   const canSend = draft.trim().length > 0 && !sendMutation.isPending;
 
   const statusText = useMemo(() => {
-    if (sendMutation.isPending) return "Sending…";
-    if (sendMutation.isError) return "Last request failed";
+    if (sendMutation.isPending) return "Answering…";
+    if (sendMutation.isError) {
+      const stopped = sendMutation.error instanceof Error && sendMutation.error.name === "AbortError";
+      return stopped ? "Stopped" : "Last request failed";
+    }
     return "Ready";
-  }, [sendMutation.isError, sendMutation.isPending]);
+  }, [sendMutation.error, sendMutation.isError, sendMutation.isPending]);
 
   const handleSend = () => {
     const text = draft.trim();
     if (!text || sendMutation.isPending) return;
     setDraft("");
-    setMessages((prev) => [...prev, { role: "user", text }]);
+    const assistantId = createSessionId();
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", text },
+      { id: assistantId, role: "assistant", text: "", toolCalls: [], streaming: true }
+    ]);
     // mutate, not mutateAsync: errors are handled in onError, not re-thrown.
-    sendMutation.mutate(text);
+    sendMutation.mutate({ message: text, assistantId });
   };
 
+  const handleStop = () => abortRef.current?.abort();
+
   const startNewChat = () => {
+    abortRef.current?.abort();
     setSessionId(createSessionId());
     setMessages([WELCOME]);
     setHistory(null);
@@ -425,9 +497,9 @@ export function ChatAgentPage() {
   };
 
   useEffect(() => {
-    // Keep the chat pinned to latest messages / typing indicator.
+    // Keep the chat pinned to the latest message while it grows.
     chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sendMutation.isPending]);
+  }, [messages]);
 
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-zinc-50">
@@ -621,7 +693,7 @@ export function ChatAgentPage() {
               <div className="flex-1 min-h-0 space-y-3 overflow-y-auto rounded-md border border-zinc-200 bg-white p-3">
                 {messages.map((message, idx) => (
                   <div
-                    key={`${message.role}-${idx}`}
+                    key={message.id ?? `${message.role}-${idx}`}
                     className={
                       message.role === "user"
                         ? "ml-auto w-fit max-w-[85%] whitespace-pre-wrap wrap-break-word rounded-md bg-zinc-900 px-3 py-2 text-sm text-white"
@@ -630,6 +702,13 @@ export function ChatAgentPage() {
                   >
                     {message.toolCalls && message.toolCalls.length > 0 ? (
                       <ToolCallChips calls={message.toolCalls} />
+                    ) : null}
+                    {message.streaming && !message.text && !message.toolCalls?.length ? (
+                      <span className="inline-flex items-center gap-1 py-1" aria-label="Thinking">
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-500 [animation-delay:-0.2s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-500 [animation-delay:-0.1s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-500" />
+                      </span>
                     ) : null}
                     {message.role === "assistant" ? (
                       <ReactMarkdown
@@ -665,7 +744,7 @@ export function ChatAgentPage() {
                           )
                         }}
                       >
-                        {message.text}
+                        {message.streaming && message.text ? `${message.text} ▍` : message.text}
                       </ReactMarkdown>
                     ) : (
                       message.text
@@ -673,15 +752,6 @@ export function ChatAgentPage() {
                   </div>
                 ))}
 
-                {sendMutation.isPending ? (
-                  <div className="mr-auto w-fit max-w-[85%] rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-900">
-                    <span className="inline-flex items-center gap-1">
-                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-500 [animation-delay:-0.2s]" />
-                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-500 [animation-delay:-0.1s]" />
-                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-500" />
-                    </span>
-                  </div>
-                ) : null}
                 <div ref={chatEndRef} />
               </div>
 
@@ -715,16 +785,16 @@ export function ChatAgentPage() {
                 >
                   <Dice5 className="h-4 w-4" />
                 </Button>
-                <Button onClick={handleSend} disabled={!canSend}>
-                  {sendMutation.isPending ? (
-                    <span className="inline-flex items-center gap-2">
-                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/60 border-t-white" />
-                      Sending
-                    </span>
-                  ) : (
-                    "Send"
-                  )}
-                </Button>
+                {sendMutation.isPending ? (
+                  <Button variant="secondary" onClick={handleStop} title="Stop answering">
+                    <Square className="mr-1.5 h-3.5 w-3.5 fill-current" />
+                    Stop
+                  </Button>
+                ) : (
+                  <Button onClick={handleSend} disabled={!canSend}>
+                    Send
+                  </Button>
+                )}
               </div>
             </div>
           </CardContent>

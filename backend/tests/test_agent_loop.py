@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.agent import loop
-from app.agent.llm import FunctionCall, LLMResponse
+from app.agent.llm import FunctionCall, LLMResponse, TextDelta
 from app.agent.prompts import INSTRUCTIONS, now_hint
 from app.agent.sessions import SessionStore
 
@@ -21,7 +21,7 @@ class FakeLLM:
         self.responses = list(responses)
         self.requests: list[dict] = []
 
-    async def respond(self, *, instructions, input, tools, allow_tools, user_id=None):
+    async def stream(self, *, instructions, input, tools, allow_tools, user_id=None):
         self.requests.append(
             {
                 "instructions": instructions,
@@ -31,7 +31,14 @@ class FakeLLM:
                 "user_id": user_id,
             }
         )
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        # Stream any text in two pieces, like a real model writing it out.
+        if response.text:
+            half = len(response.text) // 2
+            for piece in (response.text[:half], response.text[half:]):
+                if piece:
+                    yield TextDelta(piece)
+        yield response
 
 
 def answer(text: str, tokens=(100, 10)) -> LLMResponse:
@@ -45,7 +52,7 @@ def answer(text: str, tokens=(100, 10)) -> LLMResponse:
     )
 
 
-def calls(*calls: tuple[str, dict], tokens=(100, 10)) -> LLMResponse:
+def calls(*calls: tuple[str, dict], tokens=(100, 10), text="") -> LLMResponse:
     fcs = [
         FunctionCall(name=name, arguments=json.dumps(args), call_id=f"call_{i}")
         for i, (name, args) in enumerate(calls)
@@ -56,7 +63,7 @@ def calls(*calls: tuple[str, dict], tokens=(100, 10)) -> LLMResponse:
     return LLMResponse(
         output=output,
         function_calls=fcs,
-        text="",
+        text=text,
         input_tokens=tokens[0],
         output_tokens=tokens[1],
     )
@@ -75,6 +82,18 @@ def executed(monkeypatch):
 
     monkeypatch.setattr(loop, "execute_tool", fake_execute)
     return ran
+
+
+def events(llm, question="How warm is F1-01?", max_rounds=5):
+    async def collect():
+        return [
+            e
+            async for e in loop.run_agent_events(
+                llm, None, [], question, max_rounds=max_rounds, now=NOW
+            )
+        ]
+
+    return asyncio.run(collect())
 
 
 def run(llm, history=(), question="How warm is F1-01?", max_rounds=5):
@@ -196,6 +215,46 @@ def test_history_comes_before_the_new_question(executed):
         *history,
         {"role": "user", "content": "And now?"},
     ]
+
+
+def test_events_arrive_in_order(executed):
+    llm = FakeLLM(
+        calls(("get_sensor_history", {"device": "D", "sensor": "S"})),
+        answer("It was 72°F."),
+    )
+    got = events(llm)
+    assert [type(e).__name__ for e in got] == [
+        "ToolStarted",
+        "ToolFinished",
+        "AnswerDelta",
+        "AnswerDelta",
+        "AgentDone",
+    ]
+    assert got[0] == loop.ToolStarted(
+        "get_sensor_history", {"device": "D", "sensor": "S"}
+    )
+    assert got[1] == loop.ToolFinished("get_sensor_history", None)
+    assert "".join(e.text for e in got if isinstance(e, loop.AnswerDelta)) == (
+        "It was 72°F."
+    )
+    assert got[-1].result.reply == "It was 72°F."
+
+
+def test_tool_errors_are_streamed(executed):
+    got = events(FakeLLM(calls(("broken", {})), answer("Sorry.")))
+    assert got[1] == loop.ToolFinished("broken", "Unknown tool 'broken'")
+
+
+def test_text_before_a_tool_call_is_kept_apart(executed):
+    """A model may comment before calling a tool; the reply is what the user saw."""
+    llm = FakeLLM(
+        calls(("list_devices", {}), text="Let me check."),
+        answer("All fine."),
+    )
+    got = events(llm)
+    streamed = "".join(e.text for e in got if isinstance(e, loop.AnswerDelta))
+    assert streamed == "Let me check.\n\nAll fine."
+    assert got[-1].result.reply == "Let me check.\n\nAll fine."
 
 
 def test_invalid_json_arguments_are_kept_as_text():

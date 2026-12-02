@@ -330,8 +330,8 @@ TOOLS: dict[str, Tool] = {
             description=(
                 "Readings of one sensor over a time range, with summary stats. Short "
                 "ranges return raw 10-minute samples; longer ranges return hourly to "
-                "daily buckets (avg/min/max), never more than about 200 rows. Data "
-                "covers roughly the last 90 days."
+                "daily buckets (avg/min/max), never more than about 200 rows. At most "
+                "one year of history is kept."
             ),
             parameters=_object_schema(
                 {

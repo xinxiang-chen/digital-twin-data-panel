@@ -71,7 +71,11 @@ flowchart TB
   Postgres advisory lock, so when several processes are running, only one of them writes
   the new readings.
 - Readings are stored in a TimescaleDB hypertable. Roll-ups and latest values are computed
-  in SQL with `time_bucket` and `DISTINCT ON`.
+  in SQL with `time_bucket` and `DISTINCT ON`. Chunks older than 14 days are converted to
+  compressed columnstore (segmented by sensor, ordered by time). With about 100 days of data,
+  the table shrank from 148 MB to 28 MB: old chunks went from 11 MB to 440 KB per week, about
+  26× smaller. No queries changed. Data older than one year is dropped a whole chunk at a time
+  by a retention policy.
 - The chat agent runs in the backend ([`backend/app/agent/`](backend/app/agent/)). The model
   only chooses one of three read-only tools and their arguments; our code runs them through
   the service layer inside a read-only transaction and returns compact results (at most about

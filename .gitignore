@@ -149,3 +149,6 @@ frontend/scripts/json/*
 __pycache__/
 .ruff_cache/
 docs/
+
+# Local Claude Code settings (e.g. launch.json for the app's preview servers)
+.claude/

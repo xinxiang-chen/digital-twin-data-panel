@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SiteHeader } from "@/components/site-header";
 import { LatestDataTable, type LatestRow } from "@/components/latest/latest-data-table";
+import { SensorChartDialog } from "@/components/latest/sensor-chart-dialog";
 import { StatusDot } from "@/components/latest/status-badge";
 import { Combobox } from "@/components/ui/combobox";
 import { Label } from "@/components/ui/label";
@@ -22,6 +23,8 @@ export function LatestDataPage() {
   const [device, setDevice] = useState("");
   const [sensor, setSensor] = useState("");
   const [show, setShow] = useState<Show>("all");
+  // The row whose history chart is open, if any.
+  const [selected, setSelected] = useState<LatestRow | null>(null);
 
   // The simulator writes a new sample every 10 min (worker tops up every 60s),
   // so poll once a minute while the tab is visible. Existing rows stay on
@@ -159,12 +162,16 @@ export function LatestDataPage() {
                   </div>
                 </div>
 
-                <LatestDataTable key={`${device}|${sensor}|${show}`} rows={filteredRows} now={loadedAt} />
+                <LatestDataTable key={`${device}|${sensor}|${show}`} rows={filteredRows} now={loadedAt} onSelect={setSelected} />
               </>
             )}
           </CardContent>
         </Card>
       </main>
+
+      {selected ? (
+        <SensorChartDialog key={`${selected.device}|${selected.sensor}`} row={selected} onClose={() => setSelected(null)} />
+      ) : null}
     </div>
   );
 }

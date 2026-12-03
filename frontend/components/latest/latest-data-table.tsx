@@ -46,7 +46,16 @@ function displayUpdated(iso: string | null, now: number) {
 
 // Status, sensor (with its description underneath), value, and how long ago it
 // reported. Device is in the sensor's name, and the filters pick by device.
-export function LatestDataTable({ rows, now }: { rows: LatestRow[]; now: number }) {
+export function LatestDataTable({
+  rows,
+  now,
+  onSelect
+}: {
+  rows: LatestRow[];
+  now: number;
+  // Called with the row that was clicked (anywhere on it).
+  onSelect: (row: LatestRow) => void;
+}) {
   const columns = useMemo<ColumnDef<LatestRow>[]>(
     () => [
       {
@@ -69,7 +78,15 @@ export function LatestDataTable({ rows, now }: { rows: LatestRow[]; now: number 
         header: "Sensor",
         cell: (info) => (
           <div className="min-w-0">
-            <div className="truncate font-medium text-zinc-900">{info.row.original.sensor}</div>
+            {/* A button so keyboard users can open the chart too; its click
+                bubbles up to the row's handler. */}
+            <button
+              type="button"
+              className="block max-w-full truncate text-left font-medium text-zinc-900 underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
+              title="Show history"
+            >
+              {info.row.original.sensor}
+            </button>
             {info.row.original.description ? (
               <div className="truncate text-zinc-500">{info.row.original.description}</div>
             ) : null}
@@ -123,7 +140,11 @@ export function LatestDataTable({ rows, now }: { rows: LatestRow[]; now: number 
           </thead>
           <tbody>
             {table.getRowModel().rows.map((r) => (
-              <tr key={r.id} className={cn(r.original.status !== "ok" && "bg-red-50/30")}>
+              <tr
+                key={r.id}
+                onClick={() => onSelect(r.original)}
+                className={cn("cursor-pointer hover:bg-zinc-50", r.original.status !== "ok" && "bg-red-50/30 hover:bg-red-50/60")}
+              >
                 {r.getVisibleCells().map((c) => (
                   <td
                     key={c.id}

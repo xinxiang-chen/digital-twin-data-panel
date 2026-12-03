@@ -20,12 +20,19 @@ occasional faults.
 
 ## Features
 
-- **Dashboard**: choose a device, sensor and time range, then view the readings as a chart or a table.
-- **Roll-ups**: aggregate long ranges into `1h` / `6h` / `1d` buckets (TimescaleDB `time_bucket`).
-- **Latest data**: see the most recent value of every sensor across all devices.
+- **Dashboard**: choose a device, sensor and time range, and the chart (or table) updates as
+  you change them. Quick ranges cover 24 hours to 30 days.
+- **Roll-ups**: aggregate long ranges into `1h` … `24h` buckets (TimescaleDB `time_bucket`).
+  For a range with too many points, the dashboard suggests a roll-up you can turn on in one click.
+- **Latest data**: see the most recent value of every sensor, with a status (OK, Offline,
+  Stale, Bad quality, No data) and problems listed first. Click a sensor to see its last
+  24 hours, 7 days or 30 days.
 - **Chat agent**: ask questions in plain language ("Which sensors are offline?", "Did PV1 see
-  bad weather last week?"). An OpenAI model calls read-only tools over the same data, and the
-  page shows which tools it used and charts the history it read.
+  bad weather last week?"). An OpenAI model calls read-only tools over the same data. The
+  answer streams in, shows which tools it used, and charts each history it read inside the
+  reply.
+- **Building time**: every time is shown and entered in the building's time zone
+  (`America/Los_Angeles`, PST/PDT), whatever the visitor's own zone is.
 
 ## Architecture
 
@@ -139,8 +146,9 @@ PROJECT_ID=demo
 API_TOKEN=dev
 ```
 
-Open http://localhost:3000. The header shows `Source: api` when data comes from the
-backend (it falls back to `mock` if the backend is unreachable).
+Open http://localhost:3000. To check that the data comes from the backend, open
+http://localhost:3000/api/devices: `source` is `api`, or `mock` if the backend is
+unreachable.
 
 **Chat agent (optional).** Add `OPENAI_API_KEY=...` to `backend/.env` and
 `CHAT_AGENT=api` to `frontend/.env.local`, restart both, and open

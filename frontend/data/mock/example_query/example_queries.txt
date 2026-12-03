@@ -3,3 +3,11 @@ What was the room temperature in VAV F1-01 over the past 5 days? What can you in
 What did the rooftop solar (PV1) power look like over the past 10 days? Can we infer bad weather from it?
 What was the supply air temperature of AHU1 over the past week?
 Which sensors are currently offline or reporting bad quality?
+Give me a quick overview of the building: how many devices are there, and is anything wrong right now?
+Compare the room temperatures of VAV F1-01 and VAV F2-03 over the past 3 days.
+Did the room in VAV F1-03 stay close to its temperature setpoint yesterday?
+Is any room on floor 3 far from its temperature setpoint right now?
+What is the building's electrical demand right now, and how much of it is the rooftop solar covering?
+How did the building's electrical demand change over the past week? When does it usually peak?
+Compare the irradiance and power output of the rooftop solar (PV1) over the past 3 days. Does the output follow the sunlight?
+Which air handler is running its supply fan the hardest right now?

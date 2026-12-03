@@ -115,8 +115,11 @@ For reliability across big windows:
   `API_TOKEN` and the visitor's IP as `X-Client-IP` (the backend rate-limits per visitor).
   The page streams the answer from `POST /api/chat-agent/stream` (Server-Sent Events from the
   backend's `/agent/chat/stream`): tool calls appear as they run, the text appears as it is
-  written, and **Stop** cancels the request. Afterwards it charts the last sensor history the
-  agent read.
+  written, and **Stop** cancels the request. Each sensor history the agent read gets its own
+  chart inside that answer (`components/chat/history-chart.tsx`, with an expand view), drawn
+  as soon as the tool call finishes. The conversation (and its session id, which the
+  backend's memory is keyed by) is kept in `sessionStorage`, so leaving the page and coming
+  back in the same tab restores it; New chat or closing the tab starts over.
   Error messages from the backend (e.g. usage limits, HTTP 429) are shown as is.
 - `CHAT_AGENT=n8n`: forwards to `N8N_CHAT_WEBHOOK_URL` (the original local workflow).
 

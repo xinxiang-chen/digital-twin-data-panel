@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
@@ -15,6 +14,7 @@ import {
 import { apiGetExampleQueries } from "@/lib/client/example-queries";
 import type { AgentToolCall } from "@/types/agent";
 import { Button } from "@/components/ui/button";
+import { SiteHeader } from "@/components/site-header";
 import { Input } from "@/components/ui/input";
 import {
   chartsForToolCalls,
@@ -303,7 +303,6 @@ function MessageBubble({ message }: { message: Message }) {
 }
 
 export function ChatAgentPage() {
-  const appName = process.env.NEXT_PUBLIC_APP_NAME ?? "Demo Hall Dashboard";
   // Read once. On the server there is no storage, so the server renders a new
   // chat; anything that depends on these is only shown once hydrated.
   const [saved] = useState(loadSavedChat);
@@ -447,41 +446,22 @@ export function ChatAgentPage() {
 
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-zinc-50">
-      <header className="shrink-0 border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between gap-2 px-3 py-2 lg:px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="h-8 w-8 shrink-0 rounded-md bg-zinc-900" />
-            <div className="hidden text-sm font-semibold md:block">{appName}</div>
-            <nav className="flex min-w-0 items-center gap-2 text-xs text-zinc-600 md:ml-3 md:gap-3">
-              <Link className="hover:text-zinc-900" href="/">
-                Dashboard
-              </Link>
-              <span className="text-zinc-300">/</span>
-              <Link className="whitespace-nowrap hover:text-zinc-900" href="/latest-data">
-                Latest Data
-              </Link>
-              <span className="text-zinc-300">/</span>
-              <span className="whitespace-nowrap font-medium text-zinc-900">🤖 Agent</span>
-            </nav>
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
-            <div className="hidden text-xs text-zinc-600 sm:block">
-              Session: <span className="font-mono">{hydrated ? sessionId.slice(0, 8) : "…"}</span> · {statusText}
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={startNewChat}
-              disabled={!hydrated || sendMutation.isPending || messages.length <= 1}
-              title="Start a new conversation"
-            >
-              <SquarePen className="h-3.5 w-3.5 sm:mr-1.5" />
-              <span className="hidden sm:inline">New chat</span>
-            </Button>
-          </div>
+      <SiteHeader current="agent">
+        <div className="hidden text-xs text-zinc-600 sm:block">
+          Session: <span className="font-mono">{hydrated ? sessionId.slice(0, 8) : "…"}</span> · {statusText}
         </div>
-      </header>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={startNewChat}
+          disabled={!hydrated || sendMutation.isPending || messages.length <= 1}
+          title="Start a new conversation"
+        >
+          <SquarePen className="h-3.5 w-3.5 sm:mr-1.5" />
+          <span className="hidden sm:inline">New chat</span>
+        </Button>
+      </SiteHeader>
 
       {/* Messages: the scroll area spans the page so the scrollbar sits at the edge. */}
       <main className="flex-1 min-h-0 overflow-y-auto">

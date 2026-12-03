@@ -119,7 +119,7 @@ export function LatestDataTable({ rows, totalRows }: { rows: LatestDataRow[]; to
         <div className="text-xs text-zinc-600">
           {rows.length} rows{typeof totalRows === "number" ? ` (filtered from ${totalRows})` : ""}
         </div>
-        <div className="flex items-end gap-3">
+        <div className="flex items-center gap-1 sm:gap-3">
           <div className="flex items-center gap-2">
             <Label className="whitespace-nowrap">Max records</Label>
             <Select
@@ -130,7 +130,7 @@ export function LatestDataTable({ rows, totalRows }: { rows: LatestDataRow[]; to
                 table.setPageSize(n);
                 table.setPageIndex(0);
               }}
-              className="h-8 w-[120px] px-2 text-xs"
+              className="h-8 w-20 px-2 text-xs sm:w-[120px]"
             >
               {[50, 100, 200, 500, 1000].map((n) => (
                 <option key={n} value={n}>

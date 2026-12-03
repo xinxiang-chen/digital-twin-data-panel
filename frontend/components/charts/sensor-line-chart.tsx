@@ -36,7 +36,21 @@ function fmtPacificTime(ms: number) {
   return `${month} ${day}, ${hour}:${minute}`;
 }
 
-function computeYDomain(mode: "raw" | "rollup", data: Array<RawDatum | RollupDatum>): [number, number] | undefined {
+// Round step for about `count` ticks: 1, 2, 2.5 or 5 times a power of ten.
+function niceStep(rough: number) {
+  const exp = Math.floor(Math.log10(rough));
+  const f = rough / 10 ** exp;
+  const nice = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+  return nice * 10 ** exp;
+}
+
+// A y axis with round ticks that covers the data. Readings that are never
+// negative (fan speed, power, airflow) start at 0 rather than below it.
+function niceYAxis(
+  mode: "raw" | "rollup",
+  data: Array<RawDatum | RollupDatum>,
+  count = 5
+): { domain: [number, number]; ticks: number[] } | undefined {
   const values: number[] = [];
   if (mode === "raw") {
     for (const d of data as RawDatum[]) {
@@ -49,21 +63,23 @@ function computeYDomain(mode: "raw" | "rollup", data: Array<RawDatum | RollupDat
       }
     }
   }
-
   if (values.length === 0) return undefined;
 
-  let min = Math.min(...values);
-  let max = Math.max(...values);
-
+  let min = values.reduce((a, b) => Math.min(a, b));
+  let max = values.reduce((a, b) => Math.max(a, b));
   if (min === max) {
     const delta = min === 0 ? 1 : Math.abs(min) * 0.1;
-    return [min - delta, max + delta];
+    min -= delta;
+    max += delta;
   }
+  const step = niceStep((max - min) / (count - 1));
+  let lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  if (min >= 0 && lo < 0) lo = 0;
 
-  const pad = (max - min) * 0.05;
-  min -= pad;
-  max += pad;
-  return [min, max];
+  const ticks: number[] = [];
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toFixed(10)));
+  return { domain: [ticks[0], ticks[ticks.length - 1]], ticks };
 }
 
 function fmtNumber(n: number | null, digits = 3) {
@@ -145,19 +161,23 @@ export function SensorLineChart({
     return (data as any[]).map((d) => ({ ...d, overallAvg: stats.avg }));
   }, [data, stats.avg]);
 
-  const yDomain = computeYDomain(mode, data as any);
+  const yAxis = niceYAxis(mode, data as any);
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
-      <div className="mb-2 text-xs text-zinc-600">
-        {hover ? (
-          <span className="mr-2">
-            {fmtPacificTime(hover.ts)}: <span className="font-medium text-zinc-900">{hover.value ?? "—"}</span>
-          </span>
-        ) : null}
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-zinc-600">
+        <span className="text-sm font-semibold text-zinc-900">
+          {sensorName}
+          {unit ? <span className="font-normal text-zinc-600"> ({unit})</span> : null}
+        </span>
         {stats.count > 0 ? (
           <span>
             min {fmtNumber(stats.min?.value ?? null)} · avg {fmtNumber(stats.avg)} · max {fmtNumber(stats.max?.value ?? null)}
+          </span>
+        ) : null}
+        {hover ? (
+          <span>
+            · {fmtPacificTime(hover.ts)}: <span className="font-medium text-zinc-900">{fmtNumber(hover.value)}</span>
           </span>
         ) : null}
       </div>
@@ -191,19 +211,9 @@ export function SensorLineChart({
           <YAxis
             tickFormatter={formatTick}
             width={50}
-            domain={yDomain ?? ["auto", "auto"]}
+            domain={yAxis?.domain ?? ["auto", "auto"]}
+            ticks={yAxis?.ticks}
             tick={{ fontSize: 13 }}
-            label={
-              unit
-                ? {
-                    value: unit,
-                    angle: -90,
-                    position: "insideLeft",
-                    offset: 10,
-                    style: { fontSize: 13 }
-                  }
-                : undefined
-            }
           />
           <Tooltip
             wrapperStyle={{ fontSize: 13 }}

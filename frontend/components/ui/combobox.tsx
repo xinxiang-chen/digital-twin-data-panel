@@ -27,13 +27,15 @@ export function Combobox({
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  // What the user is typing to filter, or null when not typing: the box then
+  // shows the selected item's label (so a preselected value is visible).
+  const [query, setQuery] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
   const selectedLabel = useMemo(() => items.find((i) => i.value === value)?.label ?? "", [items, value]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = (query ?? "").trim().toLowerCase();
     if (!q) return items;
     return items.filter((i) => `${i.label} ${i.value} ${i.keywords ?? ""}`.toLowerCase().includes(q));
   }, [items, query]);
@@ -41,7 +43,10 @@ export function Combobox({
   useEffect(() => {
     function onDocDown(e: MouseEvent) {
       if (!wrapperRef.current) return;
-      if (!wrapperRef.current.contains(e.target as Node)) setOpen(false);
+      if (!wrapperRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery(null);
+      }
     }
     document.addEventListener("mousedown", onDocDown);
     return () => document.removeEventListener("mousedown", onDocDown);
@@ -49,18 +54,29 @@ export function Combobox({
 
   const listId = `${id}-listbox`;
 
+  // The input keeps focus and goes back to showing `label`: put it there and
+  // select it now (React then finds the same value and leaves the DOM alone),
+  // so typing again starts a new search instead of appending.
+  const showSelected = (label: string) => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.value = label;
+    el.select();
+  };
+
   return (
     <div ref={wrapperRef} className="relative">
       <input
         id={id}
         ref={inputRef}
-        value={query}
+        value={query ?? selectedLabel}
         disabled={disabled}
         placeholder={placeholder}
         autoComplete="off"
-        onFocus={() => {
+        onFocus={(e) => {
           setOpen(true);
           setActiveIndex(0);
+          e.target.select(); // typing replaces the label and starts a search
         }}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -80,14 +96,16 @@ export function Combobox({
             if (item) {
               e.preventDefault();
               onChange(item.value);
-              setQuery(item.label);
+              setQuery(null);
               setActiveIndex(0);
               setOpen(false);
+              showSelected(item.label);
             }
           } else if (e.key === "Escape") {
             setOpen(false);
-            setQuery(value ? selectedLabel : "");
+            setQuery(null);
             setActiveIndex(0);
+            showSelected(selectedLabel);
           }
         }}
         role="combobox"
@@ -100,7 +118,7 @@ export function Combobox({
         )}
       />
 
-      {!disabled && (query.length > 0 || value.length > 0) ? (
+      {!disabled && (query || value) ? (
         <button
           type="button"
           aria-label="Clear"
@@ -144,7 +162,7 @@ export function Combobox({
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => {
                     onChange(item.value);
-                    setQuery(item.label);
+                    setQuery(null);
                     setActiveIndex(0);
                     setOpen(false);
                   }}

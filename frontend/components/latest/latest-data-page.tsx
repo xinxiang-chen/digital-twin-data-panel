@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { apiGetLatestData } from "@/lib/client/iot-api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SiteHeader } from "@/components/site-header";
 import { LatestDataTable } from "@/components/latest/latest-data-table";
 import { Combobox } from "@/components/ui/combobox";
 import { Label } from "@/components/ui/label";
@@ -14,7 +14,6 @@ import type { LatestDataRow } from "@/types/iot";
 const EMPTY_ROWS: LatestDataRow[] = [];
 
 export function LatestDataPage() {
-  const appName = process.env.NEXT_PUBLIC_APP_NAME ?? "Demo Hall Dashboard";
   const [device, setDevice] = useState("");
   const [sensor, setSensor] = useState("");
   const [onlyHasValue, setOnlyHasValue] = useState(false);
@@ -70,33 +69,12 @@ export function LatestDataPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-50">
-      <header className="shrink-0 border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between px-2 py-2 sm:px-3 lg:px-4">
-          <div className="flex items-center gap-3">
-            <div className="h-8 w-8 rounded-md bg-zinc-900" />
-            <div className="text-sm font-semibold">{appName}</div>
-            <nav className="ml-3 flex items-center gap-3 text-xs text-zinc-600">
-              <Link className="hover:text-zinc-900" href="/">
-                Dashboard
-              </Link>
-              <span className="text-zinc-300">/</span>
-              <span className="font-medium text-zinc-900">Latest Data</span>
-              <span className="text-zinc-300">/</span>
-              <Link className="hover:text-zinc-900" href="/chat-agent">
-                🤖 Agent Preview
-              </Link>
-            </nav>
-          </div>
-          <div className="flex items-center gap-3 text-xs text-zinc-600">
-            <span>
-              Updated: <span className="font-medium tabular-nums">{q.isFetching ? "refreshing…" : updatedAt}</span>
-            </span>
-            <span>
-              Source: <span className="font-medium">{q.data?.source ?? "—"}</span>
-            </span>
-          </div>
-        </div>
-      </header>
+      <SiteHeader current="latest">
+        {/* No room on a phone; the table refreshes every minute anyway. */}
+        <span className="hidden sm:inline" title="The table refreshes every minute">
+          Updated: <span className="font-medium tabular-nums">{q.isFetching ? "refreshing…" : updatedAt}</span>
+        </span>
+      </SiteHeader>
 
       <main className="mx-auto w-full max-w-screen-2xl flex-1 px-2 py-2 sm:px-3 lg:px-4">
         <Card>

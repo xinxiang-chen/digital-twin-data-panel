@@ -15,6 +15,7 @@ function flatten(devices: IoTDevice[]): LatestDataRow[] {
         description: s.attributes?.description?.text ?? null,
         latestValue: s.latestValue ?? null,
         timestamp: s.latestTimestamp ?? null,
+        quality: s.latestQuality ?? null,
         queriedAt: s.latestQueryTimestamp ?? null
       });
     }

@@ -26,25 +26,22 @@ export function RollupControls({
         <Switch checked={enabled} onCheckedChange={onChangeEnabled} />
       </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="interval">Interval {suggestedInterval ? `(suggested: ${suggestedInterval})` : ""}</Label>
-        <Select
-          id="interval"
-          value={interval}
-          onChange={(e) => onChangeInterval(e.target.value)}
-          disabled={!enabled}
-        >
-          {INTERVALS.map((i) => (
-            <option key={i} value={i}>
-              {i}
-            </option>
-          ))}
-          {suggestedInterval && !INTERVALS.includes(suggestedInterval as any) ? (
-            <option value={suggestedInterval}>{suggestedInterval}</option>
-          ) : null}
-        </Select>
-      </div>
+      {/* Only meaningful with roll-up on, so only shown then. */}
+      {enabled ? (
+        <div className="space-y-1.5">
+          <Label htmlFor="interval">Interval {suggestedInterval ? `(suggested: ${suggestedInterval})` : ""}</Label>
+          <Select id="interval" value={interval} onChange={(e) => onChangeInterval(e.target.value)}>
+            {INTERVALS.map((i) => (
+              <option key={i} value={i}>
+                {i}
+              </option>
+            ))}
+            {suggestedInterval && !INTERVALS.includes(suggestedInterval as any) ? (
+              <option value={suggestedInterval}>{suggestedInterval}</option>
+            ) : null}
+          </Select>
+        </div>
+      ) : null}
     </div>
   );
 }
-

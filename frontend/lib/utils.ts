@@ -34,10 +34,3 @@ export function toUtcIsoZ(date: Date): string {
   return `${y}-${m}-${d}T${hh}:${mm}:${ss}.${micros}Z`;
 }
 
-export function toUtcIsoFromDatetimeLocal(v: string): string {
-  // datetime-local is "YYYY-MM-DDTHH:mm" in the user's local timezone.
-  // `new Date(v)` interprets it as local; we serialize to UTC ISO + microseconds.
-  const d = new Date(v);
-  return toUtcIsoZ(d);
-}
-

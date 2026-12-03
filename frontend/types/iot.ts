@@ -67,6 +67,7 @@ export type LatestDataRow = {
   description: string | null;
   latestValue: string | number | null;
   timestamp: string | null;
+  quality: string | null; // e.g. "QUALITY_GOOD"; null when the source doesn't say
   queriedAt: string | null;
 };
 

@@ -1,9 +1,6 @@
 "use client";
 
-import type { LatestDataRow } from "@/types/iot";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
+import { useMemo } from "react";
 import {
   ColumnDef,
   flexRender,
@@ -11,95 +8,82 @@ import {
   getPaginationRowModel,
   useReactTable
 } from "@tanstack/react-table";
-import { useEffect, useMemo, useState } from "react";
+import { buildingZoneName, fmtBuildingTime, fmtRelative } from "@/lib/building-time";
+import { STATUS_LABEL, type SensorStatus } from "@/lib/sensor-status";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { StatusBadge, StatusDot } from "@/components/latest/status-badge";
+import type { LatestDataRow } from "@/types/iot";
 
-const NA_TEXT = "N/A";
+export type LatestRow = LatestDataRow & { status: SensorStatus };
 
-function displayText(v: unknown) {
-  if (v === null || v === undefined || v === "") return NA_TEXT;
-  return String(v);
-}
+const PAGE_SIZE = 100;
+// Columns that phones fold into the sensor cell.
+const NARROW_HIDDEN = new Set(["value", "updated"]);
 
-function renderCellValue(v: unknown) {
-  const text = displayText(v);
-  return text === NA_TEXT ? <span className="text-red-600">{NA_TEXT}</span> : text;
-}
-
-const DATE_FMT = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "2-digit",
-  year: "numeric"
-});
-
-const TIME_FMT = new Intl.DateTimeFormat("en-US", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: true,
-  timeZoneName: "short"
-});
-
-function displayTime(iso: unknown, mounted: boolean) {
-  if (iso === null || iso === undefined || iso === "") return "N/A";
-  const raw = String(iso);
-  if (!mounted) return raw; // avoid SSR/client timezone hydration mismatch
-  const ms = Date.parse(raw);
-  if (!Number.isFinite(ms)) return "N/A";
-  const d = new Date(ms);
-  return `${DATE_FMT.format(d)} at ${TIME_FMT.format(d)}`;
-}
-
-function colClass(id: string) {
-  // Width is controlled via <colgroup> so the table can fill its container
-  // while keeping fixed column sizes.
-  return "";
-}
-
-function cellTextClass(id: string) {
-  if (id === "description") return "whitespace-normal break-words";
-  if (id === "latestValue") return "whitespace-nowrap tabular-nums text-left";
-  return "whitespace-nowrap";
-}
-
-function unitFromDescription(desc: unknown): string | undefined {
-  if (desc === null || desc === undefined) return undefined;
-  const s = String(desc);
-  const parts = s
+function unitFromDescription(desc: string | null): string | undefined {
+  if (!desc) return undefined;
+  const parts = desc
     .split(",")
     .map((p) => p.trim())
     .filter(Boolean);
-  const unit = parts.at(-1);
-  return unit && unit !== s ? unit : unit; // keep whatever last token is if present
+  return parts.length >= 2 ? parts[parts.length - 1] : undefined;
 }
 
-function displayLatestValue(row: LatestDataRow) {
-  const v = displayText(row.latestValue);
-  if (v === NA_TEXT) return v;
+function displayValue(row: LatestRow) {
+  const v = row.latestValue;
+  if (v === null || v === undefined || v === "") return <span className="text-zinc-400">—</span>;
   const unit = unitFromDescription(row.description);
-  return unit ? `${v} ${unit}` : v;
+  return unit ? `${v} ${unit}` : String(v);
 }
 
-export function LatestDataTable({ rows, totalRows }: { rows: LatestDataRow[]; totalRows?: number }) {
-  const [pageSize, setPageSize] = useState(100);
-  const [mounted, setMounted] = useState(false);
+// "5 minutes ago", with the exact building time on hover.
+function displayUpdated(iso: string | null, now: number) {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(ms)) return <span className="text-zinc-400">—</span>;
+  return <span title={`${fmtBuildingTime(ms)} ${buildingZoneName(ms)}`}>{fmtRelative(ms, now)}</span>;
+}
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const columns = useMemo<ColumnDef<LatestDataRow>[]>(
+// Status, sensor (with its description underneath), value, and how long ago it
+// reported. Device is in the sensor's name, and the filters pick by device.
+export function LatestDataTable({ rows, now }: { rows: LatestRow[]; now: number }) {
+  const columns = useMemo<ColumnDef<LatestRow>[]>(
     () => [
-      { accessorKey: "device", header: "Device", cell: (info) => renderCellValue(info.getValue()) },
-      { accessorKey: "sensor", header: "Sensor", cell: (info) => renderCellValue(info.getValue()) },
-      { accessorKey: "description", header: "Description", cell: (info) => renderCellValue(info.getValue()) },
       {
-        accessorKey: "latestValue",
-        header: "Latest Value",
-        cell: (info) => renderCellValue(displayLatestValue(info.row.original))
+        id: "status",
+        header: () => <span className="hidden sm:inline">Status</span>,
+        // Phones: just the coloured dot (its label is in the tooltip).
+        cell: (info) => (
+          <>
+            <span className="sm:hidden" title={STATUS_LABEL[info.row.original.status]}>
+              <StatusDot status={info.row.original.status} />
+            </span>
+            <span className="hidden sm:inline">
+              <StatusBadge status={info.row.original.status} />
+            </span>
+          </>
+        )
       },
-      { accessorKey: "timestamp", header: "Timestamp", cell: (info) => renderCellValue(displayTime(info.getValue(), mounted)) },
-      { accessorKey: "queriedAt", header: "Queried At", cell: (info) => renderCellValue(displayTime(info.getValue(), mounted)) }
+      {
+        id: "sensor",
+        header: "Sensor",
+        cell: (info) => (
+          <div className="min-w-0">
+            <div className="truncate font-medium text-zinc-900">{info.row.original.sensor}</div>
+            {info.row.original.description ? (
+              <div className="truncate text-zinc-500">{info.row.original.description}</div>
+            ) : null}
+            {/* Phones: value and age here, since their columns are hidden. */}
+            <div className="mt-0.5 text-zinc-700 tabular-nums sm:hidden">
+              {displayValue(info.row.original)} · {displayUpdated(info.row.original.timestamp, now)}
+            </div>
+          </div>
+        )
+      },
+      { id: "value", header: "Value", cell: (info) => displayValue(info.row.original) },
+      { id: "updated", header: "Updated", cell: (info) => displayUpdated(info.row.original.timestamp, now) }
     ],
-    [mounted]
+    [now]
   );
 
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -110,72 +94,28 @@ export function LatestDataTable({ rows, totalRows }: { rows: LatestDataRow[]; to
     getPaginationRowModel: getPaginationRowModel(),
     // Keep the current page when the 60s auto-refresh swaps in new rows.
     autoResetPageIndex: false,
-    initialState: { pagination: { pageSize: 100 } }
+    initialState: { pagination: { pageSize: PAGE_SIZE } }
   });
+  const pages = table.getPageCount();
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="text-xs text-zinc-600">
-          {rows.length} rows{typeof totalRows === "number" ? ` (filtered from ${totalRows})` : ""}
-        </div>
-        <div className="flex items-center gap-1 sm:gap-3">
-          <div className="flex items-center gap-2">
-            <Label className="whitespace-nowrap">Max records</Label>
-            <Select
-              value={String(pageSize)}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                setPageSize(n);
-                table.setPageSize(n);
-                table.setPageIndex(0);
-              }}
-              className="h-8 w-20 px-2 text-xs sm:w-[120px]"
-            >
-              {[50, 100, 200, 500, 1000].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()}>
-            Prev
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()}>
-            Next
-          </Button>
-        </div>
-      </div>
-
-      <div className="overflow-auto rounded-md border border-zinc-200 bg-white">
-        {/* min-w: the fixed columns alone are 53rem; below ~68rem the table
-            scrolls sideways instead of squeezing Description to zero width. */}
-        <table className="w-full min-w-[68rem] table-fixed text-left text-sm">
-          {/* Column order: Device, Sensor, Description (fills remaining space),
-              Latest Value, Timestamp, Queried At. Keep <col> tags on their own lines
-              with no trailing comments: `<col /> {...}` adds a whitespace text node,
-              which is invalid inside <colgroup> (React logs a DOM-nesting error). */}
+      <div className="overflow-x-auto rounded-md border border-zinc-200 bg-white">
+        <table className="w-full table-fixed text-left text-xs">
+          {/* Keep <col> tags on their own lines with nothing after them: a
+              whitespace text node inside <colgroup> is invalid DOM nesting. */}
           <colgroup>
-            <col style={{ width: "7rem" }} />
-            <col style={{ width: "12rem" }} />
+            <col className="w-8 sm:w-[7.5rem]" />
             <col />
-            <col style={{ width: "10rem" }} />
-            <col style={{ width: "12rem" }} />
-            <col style={{ width: "12rem" }} />
+            <col className="hidden w-32 sm:table-column" />
+            <col className="hidden w-[8.5rem] sm:table-column" />
           </colgroup>
-          <thead className="sticky top-0 bg-zinc-50">
+          <thead className="bg-zinc-50">
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>
                 {hg.headers.map((h) => (
-                  <th
-                    key={h.id}
-                    className={[
-                      "border-b border-zinc-200 px-3 py-2 text-xs font-semibold",
-                      cellTextClass(String(h.column.id))
-                    ].join(" ")}
-                  >
-                    {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
+                  <th key={h.id} className={cn("border-b border-zinc-200 px-3 py-2 font-semibold", NARROW_HIDDEN.has(h.column.id) && "hidden sm:table-cell")}>
+                    {flexRender(h.column.columnDef.header, h.getContext())}
                   </th>
                 ))}
               </tr>
@@ -183,14 +123,16 @@ export function LatestDataTable({ rows, totalRows }: { rows: LatestDataRow[]; to
           </thead>
           <tbody>
             {table.getRowModel().rows.map((r) => (
-              <tr key={r.id} className="odd:bg-white even:bg-zinc-50/40">
+              <tr key={r.id} className={cn(r.original.status !== "ok" && "bg-red-50/30")}>
                 {r.getVisibleCells().map((c) => (
                   <td
                     key={c.id}
-                    className={[
-                      "border-b border-zinc-100 px-3 py-2 text-xs align-top",
-                      cellTextClass(String(c.column.id))
-                    ].join(" ")}
+                    className={cn(
+                      "border-b border-zinc-100 px-3 py-2 align-middle",
+                      NARROW_HIDDEN.has(c.column.id) && "hidden sm:table-cell",
+                      c.column.id === "value" && "whitespace-nowrap tabular-nums",
+                      c.column.id === "updated" && "whitespace-nowrap text-zinc-600"
+                    )}
                   >
                     {flexRender(c.column.columnDef.cell, c.getContext())}
                   </td>
@@ -199,8 +141,8 @@ export function LatestDataTable({ rows, totalRows }: { rows: LatestDataRow[]; to
             ))}
             {rows.length === 0 ? (
               <tr>
-                <td className="px-3 py-8 text-center text-xs text-zinc-500" colSpan={columns.length}>
-                  No data
+                <td className="px-3 py-8 text-center text-zinc-500" colSpan={columns.length}>
+                  Nothing to show.
                 </td>
               </tr>
             ) : null}
@@ -208,10 +150,19 @@ export function LatestDataTable({ rows, totalRows }: { rows: LatestDataRow[]; to
         </table>
       </div>
 
-      <div className="text-xs text-zinc-600">
-        Page {table.getState().pagination.pageIndex + 1} / {table.getPageCount() || 1}
-      </div>
+      {pages > 1 ? (
+        <div className="flex items-center justify-end gap-2 text-xs text-zinc-600">
+          <span>
+            Page {table.getState().pagination.pageIndex + 1} / {pages}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()}>
+            Prev
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()}>
+            Next
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
-

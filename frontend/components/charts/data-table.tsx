@@ -2,6 +2,7 @@
 
 import type { IoTRawPoint, IoTRollupPoint } from "@/types/iot";
 import { toNumberish } from "@/lib/sensor-logic";
+import { buildingZoneName, fmtBuildingTime } from "@/lib/building-time";
 import { Button } from "@/components/ui/button";
 import {
   ColumnDef,
@@ -13,6 +14,12 @@ import {
 import { useMemo } from "react";
 
 type Mode = "raw" | "rollup";
+
+const TIME_KEYS = new Map([
+  ["timestamp", "time"],
+  ["startTime", "start"],
+  ["endTime", "end"]
+]);
 
 function downloadText(filename: string, text: string) {
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
@@ -62,11 +69,23 @@ export function DataTable({ mode, points }: { mode: Mode; points: IoTRawPoint[] 
 
   const columns = useMemo<ColumnDef<(typeof rows)[number]>[]>(() => {
     const keys = rows[0] ? Object.keys(rows[0]) : [];
-    return keys.map((k) => ({
-      accessorKey: k,
-      header: k,
-      cell: (info) => String(info.getValue() ?? "")
-    }));
+    const zone = buildingZoneName();
+    return keys.map((k) => {
+      // Show times as building time; the CSV export keeps the ISO values.
+      const isTime = TIME_KEYS.has(k);
+      return {
+        accessorKey: k,
+        header: isTime ? `${TIME_KEYS.get(k)} (${zone})` : k,
+        cell: (info) => {
+          const v = info.getValue();
+          if (isTime && typeof v === "string" && v) {
+            const ms = Date.parse(v);
+            if (Number.isFinite(ms)) return fmtBuildingTime(ms);
+          }
+          return String(v ?? "");
+        }
+      };
+    });
   }, [rows]);
 
   // eslint-disable-next-line react-hooks/incompatible-library

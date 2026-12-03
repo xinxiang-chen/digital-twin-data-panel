@@ -18,13 +18,13 @@ import { SiteHeader } from "@/components/site-header";
 import { Input } from "@/components/ui/input";
 import {
   chartsForToolCalls,
-  fmtPacificTime,
   HistoryChartCard,
   inferUnitFromDescription,
   type ChartSource,
   type HistoryPoint,
   type SensorMeta
 } from "@/components/chat/history-chart";
+import { fmtBuildingTime } from "@/lib/building-time";
 import { cn } from "@/lib/utils";
 
 type Message = {
@@ -197,7 +197,7 @@ function saveChat(chat: SavedChat) {
 
 function fmtIsoShort(iso: unknown): string {
   const ms = typeof iso === "string" ? Date.parse(iso) : NaN;
-  return Number.isFinite(ms) ? fmtPacificTime(ms) : "?";
+  return Number.isFinite(ms) ? fmtBuildingTime(ms) : "?";
 }
 
 function describeToolCall(call: AgentToolCall): string {

@@ -14,13 +14,15 @@ export function DateRangePicker({
   end,
   onChangeStart,
   onChangeEnd,
-  onQuickRangeDays
+  onQuickRangeDays,
+  zone
 }: {
   start: string;
   end: string;
   onChangeStart: (v: string) => void;
   onChangeEnd: (v: string) => void;
   onQuickRangeDays?: (days: number) => void;
+  zone: string; // the building's time zone, e.g. "PST": the inputs are in it
 }) {
   return (
     <div className="space-y-3">
@@ -40,11 +42,11 @@ export function DateRangePicker({
         </div>
       ) : null}
       <div className="space-y-1.5">
-        <Label htmlFor="start">Start (local)</Label>
+        <Label htmlFor="start">Start ({zone})</Label>
         <Input id="start" type="datetime-local" value={start} onChange={(e) => onChangeStart(e.target.value)} />
       </div>
       <div className="space-y-1.5">
-        <Label htmlFor="end">End (local)</Label>
+        <Label htmlFor="end">End ({zone})</Label>
         <Input id="end" type="datetime-local" value={end} onChange={(e) => onChangeEnd(e.target.value)} />
       </div>
     </div>

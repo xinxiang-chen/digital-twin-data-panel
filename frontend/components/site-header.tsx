@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BrandMark } from "@/components/brand-mark";
 
 export type SitePage = "dashboard" | "latest" | "agent";
 
@@ -17,8 +18,10 @@ export function SiteHeader({ current, children }: { current: SitePage; children?
     <header className="shrink-0 border-b border-zinc-200 bg-white">
       <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between gap-3 px-3 py-2 lg:px-4">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="h-8 w-8 shrink-0 rounded-md bg-zinc-900" />
-          <div className="hidden whitespace-nowrap text-sm font-semibold md:block">{appName}</div>
+          <Link href="/" className="flex shrink-0 items-center gap-3" aria-label={`${appName} home`}>
+            <BrandMark className="h-8 w-8" />
+            <span className="hidden whitespace-nowrap text-sm font-semibold md:block">{appName}</span>
+          </Link>
           <nav className="flex min-w-0 items-center gap-2 text-xs text-zinc-600 md:ml-3 md:gap-3">
             {PAGES.map((page, i) => (
               <span key={page.id} className="flex items-center gap-2 md:gap-3">

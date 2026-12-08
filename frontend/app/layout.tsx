@@ -1,6 +1,7 @@
 import "./globals.css";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { Analytics } from "@vercel/analytics/next";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
@@ -13,6 +14,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body>
         <Providers>{children}</Providers>
+        {/* Vercel Web Analytics: page views and visitors, no cookies. Only
+            sends data on a Vercel deployment; in dev it just logs. */}
+        <Analytics />
       </body>
     </html>
   );
